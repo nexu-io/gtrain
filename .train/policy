@@ -1,0 +1,27 @@
+# Check plan for standalone gtrain repository.
+version: 1
+
+checks:
+  unit:
+    - name: go vet & test
+      run: out=$(gofmt -l .) && { [ -z "$out" ] || { echo "gofmt needed:"; echo "$out"; false; }; } && go vet ./... && go test -race -count=1 -timeout 20m ./...
+      reuse: input-files
+      inputs: [cmd/, internal/, go.mod, go.sum, bin/gtrain-patrol-tick, examples/, .train/policy]
+      lane: train
+  quick:
+    - {name: go vet & test, disable: true}
+    - name: gofmt & vet
+      run: out=$(gofmt -l .) && { [ -z "$out" ] || { echo "gofmt needed:"; echo "$out"; false; }; } && go vet ./...
+      reuse: input-files
+      inputs: ["**"]
+    - name: go test targeted packages ({n})
+      run: go test -count=1 -timeout 20m {packages}
+      packages: {dir: ".", match: "*.go"}
+      reuse: input-files
+      inputs: ["**"]
+  train:
+    - name: go vet, test & build
+      run: out=$(gofmt -l .) && { [ -z "$out" ] || { echo "gofmt needed:"; echo "$out"; false; }; } && go vet ./... && go test -race -count=1 -timeout 20m ./... && go build -o /dev/null ./cmd/train
+      reuse: input-files
+      inputs: [cmd/, internal/, go.mod, go.sum, bin/gtrain-patrol-tick, examples/, .train/policy]
+      lane: train

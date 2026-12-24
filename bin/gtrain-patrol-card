@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Turn a gtrain patrol alert (TRAIN_ALERT_MESSAGE) into a Feishu card JSON.
+
+gtrain sends "[repo] gtrain patrol blocked:\n- <kind> <branch>[ (PR #n...)]: <reason>"
+with one item per blocked train (cmd_patrol.go). Prints the card to stdout.
+Run from the repository's main checkout so PR links come from its origin.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+# kind -> (label, tag color, severity: 2 red / 1 orange / 0 blue)
+KINDS = {
+    "cutoff-blocked": ("收车受阻", "red", 2),
+    "ci-failed": ("CI 失败", "red", 2),
+    "merge-failed": ("合入失败", "red", 2),
+    "seal-failed": ("封车失败", "orange", 1),
+    "retire-failed": ("退车失败", "orange", 1),
+    "needs-human-confirm": ("待你确认", "blue", 0),
+}
+
+# First matching reason pattern gives the one-line summary.
+SUMMARIES = [
+    (r"^dispatch failed", "开班车 PR 失败"),
+    (r"^train check failed", "整车检查未通过"),
+    (r"^L2 coupling blocked", "L2 耦合审查拦下"),
+    (r"^L2 coupling failed", "L2 耦合审查没跑完"),
+    (r"^upstream sync paused", "上游同步停在一半，等人处理"),
+    (r"^replay paused", "回放停在一半，等人处理"),
+    (r"^cannot resolve branch", "找不到车的分支"),
+    (r"^inspect with", "PR 的 CI 没通过"),
+    (r"^run `.*--merge` interactively", "改到敏感路径，需要你确认后合入"),
+]
+FALLBACK_SUMMARY = {
+    "merge-failed": "自动合入失败",
+    "seal-failed": "到点封车失败",
+    "retire-failed": "空车退车失败",
+}
+
+ITEM_RE = re.compile(
+    r"^(?P<kind>[a-z-]+) (?P<branch>\S+?)(?: \(PR #(?P<pr>\d+)(?P<prnote>[^)]*)\))?: (?P<reason>.*)$",
+    re.S,
+)
+
+
+def pr_base():
+    try:
+        url = subprocess.run(
+            ["git", "remote", "get-url", "origin"], capture_output=True, text=True, timeout=5
+        ).stdout.strip()
+    except Exception:
+        return None
+    m = re.match(r"^(?:ssh://)?(?:[^@/]+@)?([^/:]+)[:/](?:\d+/)?(.+?)(?:\.git)?$", url)
+    if url.startswith("http"):
+        m = re.match(r"^https?://([^/]+)/(.+?)(?:\.git)?$", url)
+    if not m:
+        return None
+    host, path = m.group(1), m.group(2)
+    if host.startswith("ssh."):
+        host = host[4:]
+    if host == "github.com":
+        return f"https://github.com/{path}/pull/"
+    return f"https://{host}/{path}/pulls/"
+
+
+def clean_reason(reason):
+    """Drop HTML error pages and noise, keep a short readable line."""
+    html = re.search(r"<!DOCTYPE html|<html", reason, re.I)
+    if html:
+        title = re.search(r"<title>\s*(.*?)\s*</title>", reason, re.I | re.S)
+        head = reason[: html.start()]
+        head = re.sub(r"\s*Request: .*$", "", head, flags=re.S)
+        head = head.rstrip(" '\n")
+        reason = head + (f"（返回的是网页：{title.group(1)}）" if title else "（返回的是 HTML 网页）")
+    reason = re.sub(r"\s+", " ", reason).strip()
+    if len(reason) > 360:
+        reason = reason[:360].rstrip() + "…"
+    return reason
+
+
+def md_escape(text):
+    return text.replace("<", "&lt;").replace(">", "&gt;")
+
+
+def build(msg):
+    lines = msg.strip("\n").split("\n")
+    m = re.match(r"^\[(.+?)\] gtrain patrol blocked:", lines[0]) if lines else None
+    repo = m.group(1) if m else os.environ.get("TRAIN_ALERT_REPO", "repo")
+    body = "\n".join(lines[1:] if m else lines)
+    raw_items = [s.strip() for s in re.split(r"(?m)^- ", body) if s.strip()]
+
+    base = pr_base()
+    elements, worst = [], 0
+    for i, raw in enumerate(raw_items):
+        im = ITEM_RE.match(raw)
+        if not im:
+            elements.append({"tag": "markdown", "content": md_escape(clean_reason(raw))})
+            continue
+        kind, branch, pr, reason = im["kind"], im["branch"], im["pr"], im["reason"]
+        label, color, sev = KINDS.get(kind, (kind, "grey", 1))
+        worst = max(worst, sev)
+
+        summary = next(
+            (s for pat, s in SUMMARIES if re.search(pat, reason)), FALLBACK_SUMMARY.get(kind)
+        )
+        cmds = re.findall(r"`([^`]+)`", reason)
+        detail = clean_reason(re.sub(r"`[^`]+`", "", reason) if summary and cmds else reason)
+        if summary and re.fullmatch(r"(inspect with|run .*interactively)\s*", detail):
+            detail = ""
+
+        title = f"**{md_escape(branch)}**"
+        if pr:
+            pr_text = f"PR #{pr}"
+            title += f"　[{pr_text}]({base}{pr})" if base else f"　{pr_text}"
+        if i:
+            elements.append({"tag": "hr"})
+        elements.append(
+            {
+                "tag": "column_set",
+                "flex_mode": "none",
+                "horizontal_spacing": "8px",
+                "columns": [
+                    {
+                        "tag": "column",
+                        "width": "auto",
+                        "vertical_align": "center",
+                        "elements": [
+                            {
+                                "tag": "markdown",
+                                "content": f"<text_tag color='{color}'>{label}</text_tag>",
+                            }
+                        ],
+                    },
+                    {
+                        "tag": "column",
+                        "width": "weighted",
+                        "weight": 1,
+                        "vertical_align": "center",
+                        "elements": [{"tag": "markdown", "content": title}],
+                    },
+                ],
+            }
+        )
+        if summary:
+            elements.append({"tag": "markdown", "content": summary})
+        if detail:
+            elements.append(
+                {
+                    "tag": "markdown",
+                    "content": f"<font color='grey'>{md_escape(detail)}</font>",
+                    "text_size": "notation",
+                }
+            )
+        for cmd in cmds:
+            elements.append({"tag": "markdown", "content": f"处理：`{cmd}`"})
+
+    now = datetime.now(ZoneInfo("Asia/Taipei")).strftime("%m-%d %H:%M")
+    template = {2: "red", 1: "orange", 0: "blue"}[worst]
+    count = len(raw_items)
+    return {
+        "schema": "2.0",
+        "config": {
+            "summary": {"content": f"gtrain 巡检受阻 · {repo} · {count} 趟车"},
+        },
+        "header": {
+            "title": {"tag": "plain_text", "content": f"{repo} 班车巡检受阻"},
+            "subtitle": {"tag": "plain_text", "content": f"{now} (UTC+8) · gtrain patrol"},
+            "template": template,
+            "text_tag_list": [
+                {
+                    "tag": "text_tag",
+                    "text": {"tag": "plain_text", "content": f"{count} 趟车"},
+                    "color": template,
+                }
+            ],
+        },
+        "body": {"elements": elements},
+    }
+
+
+if __name__ == "__main__":
+    msg = os.environ.get("TRAIN_ALERT_MESSAGE") or sys.stdin.read()
+    if not msg.strip():
+        sys.exit(1)
+    json.dump(build(msg), sys.stdout, ensure_ascii=False)

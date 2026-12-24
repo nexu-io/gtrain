@@ -1,0 +1,21 @@
+Repository : repo ($HOME/code/repo)
+Session    : TRAIN_NAME=0.2.3 (-> train/0.2.3)
+Trains     :
+  * train/0.2.2                  assembling  tip=<seed> units=1 check=PASS L2=PASS [stacked on train/0.2.1, target origin/main] PR=#7 sync=9999999999 STALE (train/0.2.1 landed; replayed before its next check)
+      1. seed-fix               [<seed>] fix(seed): retry once (fix) <- agent:codex-0000bbbb [2 notes]
+  @ train/0.2.3                  sealed      tip=<seed> units=0 check=- L2=- [stacked on train/0.2.2, target origin/main] sync=OPEN STALE (1 commit(s) behind train/0.2.2; replayed before its next check)
+    train/0.2.4                  dispatched  tip=missing units=0 check=- L2=- [base origin/main] sealed
+
+Units      :
+  - ghost                  open    head=- ahead=?  check=FAIL  L1=INCOMPLETE scopes=-
+  - herb                   open    head=<herb> ahead=1  check=STALE L1=RUN   scopes=- <- agent:codex-0000bbbb
+  - old                    evicted head=<c0> ahead=0  check=-     L1=STALE scopes=-
+  - rose                   open    head=<rose> ahead=1  check=PASS  L1=BLOCK scopes=garden,api built-on=seed-fix(moved)
+
+Paused     : upstream sync of train/0.2.3: 2 conflict(s) left — resolve in $HOME/sync-wt, then `train sync --continue` (or `--abort`)
+
+Paused     : replay of train/0.2.4 — resolve in $HOME/replay-wt, then `train restack --continue` (or `--abort`)
+
+Unmanaged worktrees in $HOME/code/.worktree/repo (2):
+  ! junk                   (stale non-git directory — remove or inspect)
+  ? stray                  branch=unit/stray  (adopt via `train adopt stray`)

@@ -1,0 +1,54 @@
+#!/bin/bash
+set -uo pipefail
+
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+export TRAIN_AS="${TRAIN_AS:-agent:patrol-00000001}"
+# Inherit proxy settings from the caller.
+# Blocked-patrol alerts: macOS notification, plus a Feishu message when
+# GTRAIN_ALERT_LARK_USER / GTRAIN_ALERT_LARK_CHAT is set (see gtrain-patrol-alert).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export TRAIN_PATROL_ALERT_CMD="${TRAIN_PATROL_ALERT_CMD:-$SCRIPT_DIR/gtrain-patrol-alert}"
+
+GTRAIN="${GTRAIN_BIN:-$HOME/.local/bin/gtrain}"
+REPOS_FILE="${GTRAIN_PATROL_REPOS:-$SCRIPT_DIR/../patrol-repos.txt}"
+STATE_DIR="${GTRAIN_PATROL_STATE:-$HOME/Library/Logs/gtrain-patrol.state}"
+mkdir -p "$STATE_DIR"
+
+if [ ! -x "$GTRAIN" ]; then
+  echo "$(date '+%Y-%m-%d %H:%M:%S %Z') [skip] gtrain binary not found at $GTRAIN"
+  exit 0
+fi
+
+if [ ! -f "$REPOS_FILE" ]; then
+  echo "$(date '+%Y-%m-%d %H:%M:%S %Z') [skip] repos list not found at $REPOS_FILE"
+  exit 0
+fi
+
+# One patrol can spend an hour on a sealed train (check, bisect, L2 review),
+# and launchd starts no new tick while this script runs. So each repository
+# is patrolled in the background and the script returns at once: gtrain's
+# own locks turn an overlapping patrol into a quick one (CI refresh, merge,
+# seal) or a no-op. The plist sets AbandonProcessGroup so the children live on.
+patrol_repo() {
+  local repo="$1" out rc report last
+  out="$("$GTRAIN" -C "$repo" patrol --cutoff --merge 2>&1)"
+  rc=$?
+  # Only log when an action/error occurred (suppress routine idle/collecting/busy noise),
+  # and only when it differs from the last report for this repo, so a train that
+  # stays red logs once instead of every tick.
+  if [ "$rc" -ne 0 ] || echo "$out" | grep -vqE '^\s*(idle:|collecting |advancing: |patrol already running|$)'; then
+    report="rc=$rc
+$out"
+    last="$STATE_DIR/$(echo "$repo" | tr '/' '_').last"
+    if [ ! -f "$last" ] || [ "$(cat "$last")" != "$report" ]; then
+      printf '%s [%s] rc=%s\n%s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$repo" "$rc" "$out"
+      printf '%s' "$report" > "$last"
+    fi
+  fi
+}
+
+while IFS= read -r raw || [ -n "$raw" ]; do
+  repo="$(echo "$raw" | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -z "$repo" ] && continue
+  patrol_repo "$repo" &
+done < "$REPOS_FILE"

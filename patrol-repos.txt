@@ -1,0 +1,2 @@
+# Optional patrol targets. One absolute checkout path or repository name
+# under $HOME/code per line. Leave empty to disable scheduled patrol.

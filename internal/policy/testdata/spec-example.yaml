@@ -1,0 +1,48 @@
+# Sample policy for parser and validation tests.
+version: 1
+
+checks:
+  unit:
+    - name: go-test
+      run: go test ./...
+      reuse: go-module-closure
+    - name: lint
+      run: make lint
+      reuse: input-files
+      inputs: ["**/*.go", ".golangci.yml"]
+  train:
+    - name: integration
+      run: make test-integration
+      lane: heavy
+
+review:
+  l1:
+    models: [gpt-example]
+    max_heads: 3
+    timeout: 15m
+  dual_paths: ["**/auth/**", "**/billing/**"]
+  blocker_tags: [data-loss, permission, crash, purpose]
+
+sensitive:
+  paths: ["**/auth/**", "**/credentials/**", "**/migrations/**"]
+  ride_alone: true
+  require_human: true
+
+acceptance:
+  require_cases: ["**/billing/**"]
+
+budgets:
+  attempts_per_unit: 2
+  train_capacity:
+    max: 24
+    halve_when: { window: 10, failures_over: 1 }
+
+forge:
+  kind: forgejo
+  max_open_prs: 2
+  merge: rebase
+
+upstream:
+  sync_cmd: scripts/sync-upstream
+
+judge_ref: v2.0.0

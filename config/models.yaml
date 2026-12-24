@@ -1,0 +1,131 @@
+# gtrain model configuration.
+#
+# gtrain names no model in its code: every runner and model it starts comes
+# from this file. Install it as ~/.config/gtrain/models.yaml (`make install`
+# copies it there when none exists; an existing file is left alone), or point
+# $GTRAIN_MODELS at another file.
+#
+# Precedence, highest first:
+#   1. --model / --runner on the command line
+#   2. TRAIN_REVIEW_MODEL / TRAIN_WORKER_MODEL
+#   3. the repository policy .train/policy: review.l1.models, review.l2.models,
+#      worker.model, worker.runner, worker.runners.<name>.model
+#   4. this file: $GTRAIN_MODELS, else $XDG_CONFIG_HOME/gtrain/models.yaml,
+#      else ~/.config/gtrain/models.yaml (the first that exists, whole file)
+#   5. for a key this file does not set: an agent role,
+#      <roles_dir>/<role>.toml (backend/model/effort): execution -> coder,
+#      review.l1.* and review.l2 -> analyst. Other keys have no fallback.
+# Nothing set anywhere is an error naming the key; gtrain never falls back
+# to a model of its own.
+#
+# An entry is {runner, model, effort} or {role: <name>} (execution also
+# takes {runner, cli_default: true}: no model, the CLI's own). runner is claude,
+# codex or agy (or, for execution, a worker runner of the policy). effort
+# applies to codex only: it becomes the model's -<effort> suffix, and a model
+# without a suffix runs at high. agy model IDs carry their thinking level.
+# A list is tried in order: the first entry whose CLI is on PATH wins, and
+# --runner X takes the first entry on runner X.
+
+# roles_dir: ~/.config/gtrain/roles
+
+# The `run` worker (and the auto-resolve agent of a rebase). cli_default
+# passes no model, so the CLI uses its own (what a claude worker did before
+# models moved here).
+execution:
+  - {runner: codex, model: gpt-6.3-astra, effort: medium}
+  - {runner: claude, cli_default: true}
+
+review:
+  # The L1 reviewer by the diff's tier (S/M/L), and for a unit that touches
+  # sensitive (dual-review) paths.
+  l1:
+    S:
+      - {runner: agy, model: gemini-4-neon-medium}
+      - {runner: codex, model: gpt-6.3-astra, effort: high}
+      - {runner: claude, model: opus}
+    M:
+      - {runner: agy, model: gemini-4-neon-medium}
+      - {runner: codex, model: gpt-6.3-astra, effort: high}
+      - {runner: claude, model: opus}
+    L:
+      - {runner: agy, model: gemini-4-neon-high}
+      - {runner: codex, model: gpt-6.3-astra, effort: high}
+      - {runner: claude, model: opus}
+    sensitive:
+      - {runner: agy, model: gemini-4-neon-high}
+      - {runner: codex, model: gpt-6.3-astra, effort: high}
+      - {runner: claude, model: opus}
+  # The L2 coupling reviewer.
+  l2:
+    - {runner: agy, model: gemini-4-neon-high}
+    - {runner: codex, model: gpt-6.3-astra, effort: high}
+    - {runner: claude, model: opus}
+  # The fast read-only Verifier that tries to refute BLOCK findings.
+  verifier:
+    - {runner: agy, model: gemini-4-neon-low}
+    - {runner: codex, model: gpt-6.3-astra, effort: high}
+    - {runner: claude, model: opus}
+  # By the primary reviewer's family: the reviewer a failing default hands
+  # the round to (fallback), and the second family of a dual review
+  # (dual_second). The first entry of another family whose CLI is on PATH.
+  fallback:
+    gemini:
+      - {runner: codex, model: gpt-6.3-astra, effort: high}
+      - {runner: claude, model: opus}
+    openai:
+      - {runner: agy, model: gemini-4-neon-high}
+      - {runner: claude, model: opus}
+    claude:
+      - {runner: agy, model: gemini-4-neon-high}
+      - {runner: codex, model: gpt-6.3-astra, effort: high}
+  dual_second:
+    gemini:
+      - {runner: codex, model: gpt-6.3-astra, effort: high}
+      - {runner: claude, model: opus}
+    openai:
+      - {runner: agy, model: gemini-4-neon-high}
+      - {runner: claude, model: opus}
+    claude:
+      - {runner: agy, model: gemini-4-neon-high}
+      - {runner: codex, model: gpt-6.3-astra, effort: high}
+
+# Model families (a dual review needs two). A model belongs to the first
+# family one of whose prefixes starts its name, else to the family whose
+# runner serves it. A named model with no alias runs on its family's runner
+# (codex when no prefix matches).
+families:
+  - {name: claude, runner: claude, prefixes: [claude, opus, sonnet, haiku, "5.5"]}
+  - {name: openai, runner: codex, prefixes: [gpt]}
+  - {name: gemini, runner: agy, prefixes: [gemini]}
+
+# Models that may scout but never sign off a review (case-insensitive
+# substring of the model or reviewer label).
+scouting: [haiku]
+
+# Short names for --model / --reviewer / policy models.
+aliases:
+  opus: {runner: claude, model: opus}
+  5.5-opus: {runner: claude, model: opus}
+  claude-opus-5-5: {runner: claude, model: claude-opus-5-5}
+  sonnet: {runner: claude, model: sonnet}
+  5.5-sonnet: {runner: claude, model: sonnet}
+  haiku: {runner: claude, model: haiku}
+  5.5-haiku: {runner: claude, model: haiku}
+  terra: {runner: codex, model: gpt-6.1-terra}
+  6.1-terra: {runner: codex, model: gpt-6.1-terra}
+  gpt-6.1-terra: {runner: codex, model: gpt-6.1-terra}
+  sol: {runner: codex, model: gpt-6.1-sol}
+  6.1-sol: {runner: codex, model: gpt-6.1-sol}
+  gpt-6.1-sol: {runner: codex, model: gpt-6.1-sol}
+  astra: {runner: codex, model: gpt-6.3-astra}
+  6.3-astra: {runner: codex, model: gpt-6.3-astra}
+  gpt-6.3-astra: {runner: codex, model: gpt-6.3-astra}
+  6.2-astra: {runner: codex, model: gpt-6.2-astra}
+  gpt-6.2-astra: {runner: codex, model: gpt-6.2-astra}
+  # Retired: kept so old commands still resolve; no default lands here.
+  6.2-sol: {runner: codex, model: gpt-6.2-sol}
+  gpt-6.2-sol: {runner: codex, model: gpt-6.2-sol}
+  agy: {runner: agy, model: gemini-4-neon-high}
+  gemini: {runner: agy, model: gemini-4-neon-high}
+  neon: {runner: agy, model: gemini-4-neon-high}
+  gemini-4-neon: {runner: agy, model: gemini-4-neon-high}

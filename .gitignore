@@ -1,0 +1,5 @@
+/gtrain
+/bin/gtrain
+.DS_Store
+*.test
+coverage.out

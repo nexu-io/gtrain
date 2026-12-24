@@ -1,0 +1,63 @@
+#!/bin/bash
+# Alert command for gtrain patrol (TRAIN_PATROL_ALERT_CMD). gtrain passes the
+# message in TRAIN_ALERT_MESSAGE and repeats an unchanged one at most hourly.
+#
+# - macOS notification: every call.
+# - Feishu message from the lark-cli bot: when the message changed, or 4h
+#   after the last one, so a train stuck overnight is not a message an hour.
+#   Recipient: GTRAIN_ALERT_LARK_CHAT (oc_ chat id) or GTRAIN_ALERT_LARK_USER
+#   (ou_ open id, a direct message); neither set = no Feishu message.
+set -uo pipefail
+
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
+msg="${TRAIN_ALERT_MESSAGE:-}"
+[ -z "$msg" ] && msg="$(cat)"
+[ -z "$msg" ] && exit 0
+export TRAIN_ALERT_MESSAGE="$msg" TRAIN_ALERT_REPO="${TRAIN_ALERT_REPO:-repo}"
+
+if command -v osascript >/dev/null 2>&1; then
+  osascript -e 'display notification (system attribute "TRAIN_ALERT_MESSAGE") with title "gtrain patrol: " & (system attribute "TRAIN_ALERT_REPO")' >/dev/null 2>&1 || true
+fi
+
+if [ -n "${GTRAIN_ALERT_LARK_CHAT:-}" ]; then
+  target=(--chat-id "$GTRAIN_ALERT_LARK_CHAT")
+elif [ -n "${GTRAIN_ALERT_LARK_USER:-}" ]; then
+  target=(--user-id "$GTRAIN_ALERT_LARK_USER")
+else
+  exit 0
+fi
+
+state_dir="${GTRAIN_PATROL_STATE:-$HOME/Library/Logs/gtrain-patrol.state}"
+mkdir -p "$state_dir"
+last="$state_dir/alert-$(echo "$TRAIN_ALERT_REPO" | tr '/' '_').lark"
+now=$(date +%s)
+if [ -f "$last" ]; then
+  last_at=$(head -n 1 "$last")
+  last_msg=$(tail -n +2 "$last")
+  if [ "$last_msg" = "$msg" ] && [ $((now - ${last_at:-0})) -lt 14400 ]; then
+    exit 0
+  fi
+fi
+
+# The key makes a retry of the same alert in the same 4h window a no-op, e.g.
+# after gtrain killed this script at its timeout once the message was sent.
+key="gtrain-$(printf '%s\n%s' "$((now / 14400))" "$msg" | shasum | cut -c1-40)"
+# A card (gtrain-patrol-card); plain text only if the card cannot be built or sent.
+send_card() {
+  local card
+  card="$(python3 "$(dirname "$0")/gtrain-patrol-card")" || return 1
+  lark-cli im +messages-send --as bot "${target[@]}" --msg-type interactive --content "$card" --idempotency-key "c$key" >/dev/null
+}
+send_text() {
+  local text="$msg"
+  [ "${#text}" -gt 1500 ] && text="${text:0:1500}…"
+  lark-cli im +messages-send --as bot "${target[@]}" --text "$text" --idempotency-key "$key" >/dev/null
+}
+if send_card || send_text; then
+  printf '%s\n%s' "$now" "$msg" > "$last"
+else
+  # The desktop notification went out; a failed Feishu message is retried at
+  # gtrain's next alert (an hour later) rather than failing the alert.
+  echo "gtrain-patrol-alert: Feishu message failed" >&2
+fi
+exit 0
